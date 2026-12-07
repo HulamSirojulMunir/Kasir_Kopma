@@ -107,6 +107,7 @@
               <div class="form-title-icon">＋</div><h2 id="product-form-title">Tambah barang</h2><p id="product-form-description">Atur modal dan harga jual barang.</p>
               <form id="product-form">
                 <label class="field-label" for="product-name">Nama barang</label><input id="product-name" class="input" name="name" placeholder="Contoh: Air mineral" maxlength="80" required />
+                <label class="field-label" for="product-category">Kategori barang</label><select id="product-category" class="input" name="category" required><option value="">Pilih kategori...</option><option value="ATK">ATK</option><option value="Makanan & Minuman">Makanan & Minuman</option><option value="Kitab">Kitab</option></select>
                 <label class="field-label" for="product-buy-price">Harga beli <span class="field-hint">Modal per barang</span></label><div class="price-input"><span>Rp</span><input id="product-buy-price" name="buyPrice" type="number" min="0" step="1" placeholder="0" required /></div>
                 <label class="field-label" for="product-selling-price">Harga jual</label><div class="price-input"><span>Rp</span><input id="product-selling-price" name="sellingPrice" type="number" min="1" step="1" placeholder="0" required /></div>
                 <button class="button button-primary button-wide" id="product-submit" type="submit">Simpan barang <span>→</span></button>
@@ -115,8 +116,8 @@
               <div class="form-tip"><span>✳</span> Keuntungan per barang dihitung dari harga jual dikurangi harga beli.</div>
             </article>
             <article class="panel product-list-panel">
-              <div class="panel-heading product-list-heading"><div><h2>Barang tersimpan</h2><p><span id="product-count">0</span> barang di katalog</p></div><label class="search-box"><span>⌕</span><input id="product-search" placeholder="Cari barang..." aria-label="Cari barang" /></label></div>
-              <div class="table-wrap"><table><thead><tr><th>NAMA BARANG</th><th>HARGA BELI</th><th>HARGA JUAL</th><th>UNTUNG / UNIT</th><th>DITAMBAHKAN</th><th></th></tr></thead><tbody id="product-rows"></tbody></table></div>
+              <div class="panel-heading product-list-heading"><div><h2>Barang tersimpan</h2><p><span id="product-count">0</span> barang di katalog</p></div><div class="product-list-tools"><select id="product-category-filter" class="product-category-filter" aria-label="Filter kategori barang"><option value="all">Semua kategori</option><option value="ATK">ATK</option><option value="Makanan & Minuman">Makanan & Minuman</option><option value="Kitab">Kitab</option></select><label class="search-box"><span>⌕</span><input id="product-search" placeholder="Cari barang..." aria-label="Cari barang" /></label></div></div>
+              <div class="table-wrap"><table><thead><tr><th>NAMA BARANG</th><th>KATEGORI</th><th>HARGA BELI</th><th>HARGA JUAL</th><th>UNTUNG / UNIT</th><th>DITAMBAHKAN</th><th></th></tr></thead><tbody id="product-rows"></tbody></table></div>
               <div class="empty-state" id="products-empty"><span class="empty-icon">▤</span><strong>Belum ada barang</strong><p>Tambahkan barang pertamamu lewat formulir di sebelah.</p></div>
             </article>
           </div>
@@ -126,7 +127,7 @@
           <div class="page-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span> BUKU KAS</div><h1>Transaksi</h1><p>Catat setiap uang masuk dan uang keluar.</p></div><button class="button button-primary" data-open-transaction><span class="button-plus">+</span> Catat transaksi</button></div>
           <article class="panel transaction-list-panel">
             <div class="panel-heading"><div><h2>Semua transaksi</h2><p>Riwayat pencatatan keuangan koperasi.</p></div><div class="filter-group"><select id="transaction-filter" aria-label="Filter jenis transaksi"><option value="all">Semua jenis</option><option value="income">Uang masuk</option><option value="expense">Uang keluar</option></select><input id="transaction-date-filter" type="month" aria-label="Filter bulan transaksi" /></div></div>
-            <div class="table-wrap"><table><thead><tr><th>KETERANGAN</th><th>JENIS</th><th>TANGGAL</th><th class="align-right">JUMLAH</th></tr></thead><tbody id="transaction-rows"></tbody></table></div>
+            <div class="table-wrap"><table><thead><tr><th>KETERANGAN</th><th>JENIS</th><th>TANGGAL</th><th class="align-right">JUMLAH</th><th></th></tr></thead><tbody id="transaction-rows"></tbody></table></div>
             <div class="empty-state" id="transactions-empty"><span class="empty-icon">↕</span><strong>Belum ada transaksi</strong><p>Transaksi yang kamu catat akan muncul di sini.</p></div>
           </article>
         </section>
@@ -241,7 +242,7 @@
 
     <dialog id="transaction-dialog" class="transaction-dialog">
       <form id="transaction-form">
-        <div class="dialog-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span> BUKU KAS</div><h2>Catat transaksi</h2><p>Isi detail pemasukan atau pengeluaran.</p></div><button type="button" class="dialog-close" id="close-dialog" aria-label="Tutup">×</button></div>
+        <div class="dialog-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span> BUKU KAS</div><h2 id="transaction-dialog-title">Catat transaksi</h2><p id="transaction-dialog-subtitle">Isi detail pemasukan atau pengeluaran.</p></div><button type="button" class="dialog-close" id="close-dialog" aria-label="Tutup">×</button></div>
         <label class="field-label" for="transaction-type">Jenis transaksi</label><select id="transaction-type" class="input" name="type"><option value="income">Uang masuk</option><option value="expense">Uang keluar</option></select>
         <div id="income-mode-group">
           <label class="field-label" for="income-mode">Jenis pemasukan</label>
@@ -318,14 +319,16 @@
           <label class="field-label" for="transaction-description">Keterangan</label>
           <input id="transaction-description" class="input" name="description" placeholder="Contoh: Belanja stok atau operasional" maxlength="100" />
           
-          <label class="field-label" for="transaction-amount">Jumlah</label>
-          <div class="price-input" id="price-input-wrapper">
-            <span>Rp</span>
-            <input id="transaction-amount" name="amount" type="number" min="1" step="1" placeholder="0" inputmode="numeric" />
+          <div id="main-amount-group">
+            <label class="field-label" for="transaction-amount">Jumlah</label>
+            <div class="price-input" id="price-input-wrapper">
+              <span>Rp</span>
+              <input id="transaction-amount" name="amount" type="number" min="1" step="1" placeholder="0" inputmode="numeric" />
+            </div>
           </div>
         </div>
         <label class="field-label" for="transaction-date">Tanggal</label><input id="transaction-date" class="input" name="date" type="date" required />
-        <div class="dialog-actions"><button type="button" class="button button-secondary" id="cancel-dialog">Batal</button><button class="button button-primary" type="submit">Simpan transaksi <span>→</span></button></div>
+        <div class="dialog-actions"><button type="button" class="button button-secondary" id="cancel-dialog">Batal</button><button class="button button-primary" id="transaction-submit-btn" type="submit">Simpan transaksi <span>→</span></button></div>
       </form>
     </dialog>
     <dialog id="receipt-dialog" class="transaction-dialog receipt-dialog">

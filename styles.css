@@ -49,18 +49,26 @@ body{background:#f4f6f2}
 .product-list-panel .table-wrap{margin:0 -18px}
 .product-list-panel thead th,.transaction-list-panel thead th,.report-panel thead th,.activity-panel thead th{background:#f7f9f6;color:#6f7f72}
 .product-name-cell{min-width:120px}
+.product-list-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.product-category-filter{height:32px;border:1px solid #e5eae5;background:#fff;border-radius:7px;color:#46534a;padding:0 9px;font-size:10px;outline:none}
+.product-category-filter:focus{border-color:#5c9870;box-shadow:0 0 0 3px #28764b16}
+.category-badge{display:inline-flex;align-items:center;border-radius:20px;padding:4px 9px;font-size:9px;font-weight:700;white-space:nowrap}
+.category-badge.cat-atk{background:#eaf2ff;color:#275ea8}
+.category-badge.cat-food{background:#fff3e4;color:#b6641b}
+.category-badge.cat-kitab{background:#eaf5ec;color:#256e43}
+.category-badge.cat-none{background:#f1f3f1;color:#7d8980}
 .profit-badge{display:inline-flex;align-items:center;border-radius:20px;padding:5px 8px;font-size:9px;font-weight:700;white-space:nowrap}
 .profit-positive{background:#eaf4eb;color:#2e7546}
 .profit-negative{background:#fff0e9;color:#b75e46}
 .profit-unknown,.legacy-price{color:#9aa39c;font-size:9px}
-.product-actions{white-space:nowrap}
-.product-actions .text-button{padding:4px 5px;font-size:9px}
+.product-actions,.transaction-actions{white-space:nowrap}
+.product-actions .text-button,.transaction-actions .text-button{padding:4px 5px;font-size:9px}
 .cancel-edit-button{margin-top:8px}
 .cancel-edit-button[hidden]{display:none}
 .creator-credit{padding:12px 2px 0;border-top:1px solid #315441;margin-top:12px;color:#b4c7b7;font-size:9px;letter-spacing:.2px}
 .creator-credit strong{color:#f5faf5;font-weight:700;letter-spacing:1.1px}
 .sale-panel{margin-top:15px;padding:13px;border:1px solid #e6ebe5;border-radius:9px;background:#f8faf7}
-.sale-panel[hidden],#income-mode-group[hidden],#transaction-manual-fields[hidden]{display:none}
+.sale-panel[hidden],#income-mode-group[hidden],#transaction-manual-fields[hidden],#main-amount-group[hidden]{display:none}
 .sale-picker-fields{display:grid;grid-template-columns:minmax(0,1fr) 86px;gap:10px}
 .sale-picker-fields .field-label{margin-top:0}
 .sale-quantity-field .input{text-align:center}
@@ -1175,6 +1183,27 @@ body{background:#f4f6f2}
     margin-bottom: 14px;
   }
 
+  .product-list-tools {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .product-category-filter {
+    width: 100%;
+    height: 40px;
+    font-size: 13px;
+    padding: 0 10px;
+    border-radius: 8px;
+    box-sizing: border-box;
+  }
+
+  .category-badge {
+    font-size: 10.5px;
+    padding: 4px 9px;
+  }
+
   .search-box {
     width: 100%;
     height: 40px;
@@ -1204,7 +1233,7 @@ body{background:#f4f6f2}
   }
 
   .product-list-panel table {
-    min-width: 520px;
+    min-width: 620px;
   }
 
   thead th {
@@ -1217,14 +1246,16 @@ body{background:#f4f6f2}
     padding: 11px 8px;
   }
 
-  .product-actions {
+  .product-actions,
+  .transaction-actions {
     display: flex;
     align-items: center;
     justify-content: flex-end;
     gap: 4px;
   }
 
-  .product-actions .text-button {
+  .product-actions .text-button,
+  .transaction-actions .text-button {
     height: 32px;
     padding: 0 9px;
     font-size: 11px;
@@ -1286,8 +1317,9 @@ body{background:#f4f6f2}
     box-sizing: border-box;
   }
 
-  .transaction-list-panel table {
-    min-width: 440px;
+  .transaction-list-panel table,
+  .activity-panel table {
+    min-width: 520px;
   }
 
   .transaction-name {

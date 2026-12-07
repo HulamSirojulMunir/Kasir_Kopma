@@ -2,16 +2,17 @@ const STORAGE_KEY = "kopma-kasir-data-v1";
 const SYNC_SETTINGS_KEY = "kopma-kasir-google-sheets-v1";
 const SHEETS_MARKER = "KOPMA_KASIR_V1";
 const SHEETS_API_URL = "https://sheets.googleapis.com/v4/spreadsheets";
+const PRODUCT_CATEGORIES = ["ATK", "Makanan & Minuman", "Kitab"];
 const currency = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 });
 const dateFormatter = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric" });
 const fullDateFormatter = new Intl.DateTimeFormat("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const monthLongFormatter = new Intl.DateTimeFormat("id-ID", { month: "long", year: "numeric" });
-const today = localDateValue(new Date());
+let lastKnownToday = localDateValue(new Date());
 let toastTimeout;
 let state = loadState();
 let dashboardPeriod = "day";
-let currentBukuMode = "ledger";
 let editingProductId = null;
+let editingTransactionId = null;
 let saleCart = [];
 let receiptImage = null;
 let receiptOcrWorker = null;
@@ -32,6 +33,24 @@ function localDateValue(date) {
   return `${year}-${month}-${day}`;
 }
 
+function getToday() {
+  return localDateValue(new Date());
+}
+
+function refreshTodayLabel() {
+  const currentToday = getToday();
+  const label = document.getElementById("today-label");
+  if (label) label.textContent = formatDate(currentToday, fullDateFormatter);
+  if (currentToday !== lastKnownToday) {
+    const dashboardDate = document.getElementById("dashboard-date");
+    if (dashboardDate && dashboardPeriod === "day" && dashboardDate.value === lastKnownToday) {
+      dashboardDate.value = currentToday;
+      renderDashboard();
+    }
+    lastKnownToday = currentToday;
+  }
+}
+
 function loadState() {
   try {
     return normalizeState(JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"));
@@ -42,17 +61,37 @@ function loadState() {
   }
 }
 
+function normalizeProductCategory(value) {
+  if (typeof value !== "string") return null;
+  const cleaned = value.trim().toLowerCase().replace(/\s+/g, " ");
+  if (cleaned === "atk") return "ATK";
+  if (cleaned === "makanan & minuman" || cleaned === "makanan&minuman" || cleaned === "makanan dan minuman") return "Makanan & Minuman";
+  if (cleaned === "kitab") return "Kitab";
+  return null;
+}
+
+function productCategoryClass(category) {
+  if (category === "ATK") return "cat-atk";
+  if (category === "Makanan & Minuman") return "cat-food";
+  if (category === "Kitab") return "cat-kitab";
+  return "cat-none";
+}
+
 function normalizeState(saved) {
   const products = Array.isArray(saved?.products) ? saved.products : [];
   const transactions = Array.isArray(saved?.transactions) ? saved.transactions : [];
+  const fallbackIso = new Date().toISOString();
   return {
     products: products.filter((item) => item && typeof item.id === "string" && typeof item.name === "string" && Number.isFinite(item.sellingPrice ?? item.price) && (item.sellingPrice ?? item.price) > 0).map((item) => ({
       ...item,
+      category: normalizeProductCategory(item.category),
       sellingPrice: item.sellingPrice ?? item.price,
-      buyPrice: Number.isSafeInteger(item.buyPrice) && item.buyPrice >= 0 ? item.buyPrice : null
+      buyPrice: Number.isSafeInteger(item.buyPrice) && item.buyPrice >= 0 ? item.buyPrice : null,
+      createdAt: typeof item.createdAt === "string" && item.createdAt.length >= 10 ? item.createdAt : fallbackIso
     })),
     transactions: transactions.filter((item) => item && typeof item.id === "string" && typeof item.description === "string" && ["income", "expense"].includes(item.type) && Number.isFinite(item.amount) && item.amount > 0 && /^\d{4}-\d{2}-\d{2}$/.test(item.date)).map((item) => ({
       ...item,
+      createdAt: typeof item.createdAt === "string" && item.createdAt ? item.createdAt : `${item.date}T00:00:00.000Z`,
       ...(typeof item.receiptImage === "string" && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(item.receiptImage) ? { receiptImage: item.receiptImage } : {})
     }))
   };
@@ -273,7 +312,7 @@ function exportLocalBackup() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `kopma-kasir-backup-${today}.json`;
+  link.download = `kopma-kasir-backup-${getToday()}.json`;
   link.click();
   URL.revokeObjectURL(url);
   showToast("Cadangan barang dan transaksi berhasil diunduh.");
@@ -340,7 +379,7 @@ function totals(transactions) {
 }
 
 function renderDashboard() {
-  const selectedDate = document.getElementById("dashboard-date").value || today;
+  const selectedDate = document.getElementById("dashboard-date").value || getToday();
   const periodValue = dashboardPeriod === "day" ? selectedDate : selectedDate.slice(0, 7);
   const entries = getPeriodTransactions(dashboardPeriod, periodValue);
   const summary = totals(entries);
@@ -395,23 +434,31 @@ function transactionRow(item) {
     <td><span class="type-badge ${type}"><span>${income ? "↗" : "↙"}</span>${income ? "Uang masuk" : "Uang keluar"}</span></td>
     <td>${formatDate(item.date)}</td>
     <td class="align-right ${income ? "amount-in" : "amount-out"}">${income ? "+" : "−"}${currency.format(item.amount)}</td>
+    <td class="align-right transaction-actions"><button class="text-button edit-transaction" type="button" data-edit-transaction="${escapeHTML(item.id)}" aria-label="Ubah transaksi ${escapeHTML(item.description)}">Ubah</button><button class="product-delete delete-transaction" type="button" data-delete-transaction="${escapeHTML(item.id)}" aria-label="Hapus transaksi ${escapeHTML(item.description)}">×</button></td>
   </tr>`;
 }
 
 function renderRecent() {
   const target = document.getElementById("recent-transactions");
   const recent = [...state.transactions].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
-  target.innerHTML = recent.length ? `<div class="table-wrap"><table><thead><tr><th>KETERANGAN</th><th>JENIS</th><th>TANGGAL</th><th class="align-right">JUMLAH</th></tr></thead><tbody>${recent.map(transactionRow).join("")}</tbody></table></div>` : `<div class="empty-state show"><span class="empty-icon">↕</span><strong>Belum ada transaksi</strong><p>Transaksi terbarumu akan muncul di sini.</p></div>`;
+  target.innerHTML = recent.length ? `<div class="table-wrap"><table><thead><tr><th>KETERANGAN</th><th>JENIS</th><th>TANGGAL</th><th class="align-right">JUMLAH</th><th></th></tr></thead><tbody>${recent.map(transactionRow).join("")}</tbody></table></div>` : `<div class="empty-state show"><span class="empty-icon">↕</span><strong>Belum ada transaksi</strong><p>Transaksi terbarumu akan muncul di sini.</p></div>`;
 }
 
 function renderProducts() {
   const query = document.getElementById("product-search").value.trim().toLocaleLowerCase("id");
+  const categoryFilterEl = document.getElementById("product-category-filter");
+  const selectedCategory = categoryFilterEl ? categoryFilterEl.value : "all";
   const products = [...state.products].sort((a, b) => a.name.localeCompare(b.name, "id"));
-  const filtered = products.filter((item) => item.name.toLocaleLowerCase("id").includes(query));
+  const filtered = products.filter((item) => {
+    const matchesCategory = selectedCategory === "all" || item.category === selectedCategory;
+    const matchesQuery = !query || item.name.toLocaleLowerCase("id").includes(query) || (item.category || "").toLocaleLowerCase("id").includes(query);
+    return matchesCategory && matchesQuery;
+  });
   document.getElementById("product-count").textContent = products.length.toLocaleString("id-ID");
   const rows = document.getElementById("product-rows");
   rows.innerHTML = filtered.map((item) => `<tr>
     <td><div class="product-name-cell"><span class="product-thumb">▤</span>${escapeHTML(item.name)}</div></td>
+    <td><span class="category-badge ${productCategoryClass(item.category)}">${escapeHTML(item.category || "Belum diatur")}</span></td>
     <td>${item.buyPrice === null ? '<span class="legacy-price">Belum diatur</span>' : currency.format(item.buyPrice)}</td>
     <td class="amount-in">${currency.format(item.sellingPrice)}</td>
     <td><span class="profit-badge ${item.buyPrice === null ? "profit-unknown" : item.sellingPrice >= item.buyPrice ? "profit-positive" : "profit-negative"}">${item.buyPrice === null ? "—" : currency.format(item.sellingPrice - item.buyPrice)}</span></td>
@@ -420,8 +467,9 @@ function renderProducts() {
   </tr>`).join("");
   const empty = document.getElementById("products-empty");
   empty.classList.toggle("show", filtered.length === 0);
-  empty.querySelector("strong").textContent = products.length && query ? "Barang tidak ditemukan" : "Belum ada barang";
-  empty.querySelector("p").textContent = products.length && query ? "Coba kata kunci pencarian yang lain." : "Tambahkan barang pertamamu lewat formulir di sebelah.";
+  const isFiltered = Boolean(query) || selectedCategory !== "all";
+  empty.querySelector("strong").textContent = products.length && isFiltered ? "Barang tidak ditemukan" : "Belum ada barang";
+  empty.querySelector("p").textContent = products.length && isFiltered ? "Coba ubah filter kategori atau kata kunci pencarian." : "Tambahkan barang pertamamu lewat formulir di sebelah.";
 }
 
 function renderTransactions() {
@@ -453,7 +501,7 @@ function formatCellMoneyHtml(amount) {
 }
 
 function renderReport() {
-  const month = document.getElementById("report-month").value || today.slice(0, 7);
+  const month = document.getElementById("report-month").value || getToday().slice(0, 7);
   const [yearStr, monthStr] = month.split("-");
   const monthDate = new Date(Number(yearStr), Number(monthStr) - 1, 1);
   const monthUpper = monthLongFormatter.format(monthDate).toUpperCase();
@@ -570,13 +618,24 @@ function renderAll() {
   renderReport();
 }
 
+function setTransactionDialogMode(isEditing) {
+  const titleEl = document.getElementById("transaction-dialog-title");
+  const subtitleEl = document.getElementById("transaction-dialog-subtitle");
+  const submitBtn = document.getElementById("transaction-submit-btn");
+  if (titleEl) titleEl.textContent = isEditing ? "Ubah transaksi" : "Catat transaksi";
+  if (subtitleEl) subtitleEl.textContent = isEditing ? "Perbarui detail pemasukan atau pengeluaran." : "Isi detail pemasukan atau pengeluaran.";
+  if (submitBtn) submitBtn.innerHTML = isEditing ? 'Simpan perubahan <span>→</span>' : 'Simpan transaksi <span>→</span>';
+}
+
 function openTransaction(type) {
   const form = document.getElementById("transaction-form");
   form.reset();
+  editingTransactionId = null;
+  setTransactionDialogMode(false);
   receiptImage = null;
   currentOcrCanvas = null;
   resetReceiptPreview();
-  form.elements.date.value = today;
+  form.elements.date.value = getToday();
   if (type === "income" || type === "expense") form.elements.type.value = type;
   saleCart = [];
   renderSaleProductOptions();
@@ -592,11 +651,94 @@ function openTransaction(type) {
   }
 }
 
+function openEditTransaction(transactionId) {
+  const transaction = state.transactions.find((item) => item.id === transactionId);
+  if (!transaction) return;
+  const form = document.getElementById("transaction-form");
+  form.reset();
+  editingTransactionId = transaction.id;
+  setTransactionDialogMode(true);
+  receiptImage = null;
+  currentOcrCanvas = null;
+  resetReceiptPreview();
+
+  form.elements.type.value = transaction.type;
+  form.elements.date.value = transaction.date;
+
+  const isSaleTransaction = transaction.type === "income" && Array.isArray(transaction.items) && transaction.items.length > 0;
+  if (transaction.type === "income") {
+    form.elements.incomeMode.value = isSaleTransaction ? "sale" : "manual";
+  }
+
+  saleCart = isSaleTransaction ? transaction.items.map((item) => ({ ...item })) : [];
+  renderSaleProductOptions();
+
+  if (!isSaleTransaction) {
+    form.elements.description.value = transaction.description;
+    form.elements.amount.value = transaction.amount;
+  }
+
+  if (transaction.type === "expense" && transaction.receiptImage) {
+    receiptImage = transaction.receiptImage;
+    detectedReceiptAmount = transaction.amount;
+    const previewWrap = document.getElementById("receipt-preview-wrap");
+    const preview = document.getElementById("receipt-preview");
+    const removeBtn = document.getElementById("remove-receipt");
+    const scanBtn = document.getElementById("scan-receipt");
+    const quickAmount = document.getElementById("receipt-quick-amount");
+    if (preview) preview.src = receiptImage;
+    if (previewWrap) previewWrap.hidden = false;
+    if (removeBtn) removeBtn.hidden = false;
+    if (scanBtn) scanBtn.hidden = false;
+    if (quickAmount) quickAmount.value = transaction.amount;
+    updateReceiptAmountBadge(transaction.amount, false);
+  }
+
+  updateTransactionMode();
+  document.getElementById("transaction-dialog").showModal();
+  if (transaction.type === "expense") {
+    preloadReceiptOcr();
+  }
+}
+
+function syncReceiptAmountVisibility() {
+  const type = document.getElementById("transaction-type").value;
+  const isIncome = type === "income";
+  const isSale = isIncome && document.getElementById("income-mode").value === "sale";
+  const previewWrap = document.getElementById("receipt-preview-wrap");
+  const hasReceiptPreview = !isSale && !isIncome && Boolean(previewWrap && !previewWrap.hidden);
+
+  const mainAmountGroup = document.getElementById("main-amount-group");
+  const mainAmount = document.getElementById("transaction-amount");
+  const quickAmount = document.getElementById("receipt-quick-amount");
+
+  if (mainAmountGroup) mainAmountGroup.hidden = hasReceiptPreview;
+  if (mainAmount) mainAmount.required = !isSale && !hasReceiptPreview;
+  if (quickAmount) {
+    quickAmount.required = hasReceiptPreview;
+    if (hasReceiptPreview && !quickAmount.value && mainAmount && mainAmount.value) {
+      quickAmount.value = mainAmount.value;
+    }
+  }
+}
+
 function renderSaleProductOptions() {
   const select = document.getElementById("sale-product-select");
-  select.innerHTML = state.products.length
-    ? `<option value="">Pilih barang...</option>${[...state.products].sort((a, b) => a.name.localeCompare(b.name, "id")).map((product) => `<option value="${escapeHTML(product.id)}">${escapeHTML(product.name)} — ${currency.format(product.sellingPrice)}</option>`).join("")}`
-    : '<option value="">Belum ada barang</option>';
+  if (!state.products.length) {
+    select.innerHTML = '<option value="">Belum ada barang</option>';
+  } else {
+    const sorted = [...state.products].sort((a, b) => a.name.localeCompare(b.name, "id"));
+    const optionHtml = (product) => `<option value="${escapeHTML(product.id)}">${escapeHTML(product.name)} — ${currency.format(product.sellingPrice)}</option>`;
+    const groups = PRODUCT_CATEGORIES.map((category) => {
+      const items = sorted.filter((product) => product.category === category);
+      return items.length ? `<optgroup label="${escapeHTML(category)}">${items.map(optionHtml).join("")}</optgroup>` : "";
+    }).filter(Boolean);
+    const uncategorized = sorted.filter((product) => !product.category);
+    if (uncategorized.length) {
+      groups.push(`<optgroup label="Lainnya">${uncategorized.map(optionHtml).join("")}</optgroup>`);
+    }
+    select.innerHTML = `<option value="">Pilih barang...</option>${groups.join("")}`;
+  }
   document.getElementById("sale-empty-products").hidden = state.products.length > 0;
   document.getElementById("add-sale-item").disabled = state.products.length === 0;
   renderSaleCart();
@@ -614,7 +756,7 @@ function updateTransactionMode() {
     preloadReceiptOcr();
   }
   document.getElementById("transaction-description").required = !isSale;
-  document.getElementById("transaction-amount").required = !isSale;
+  syncReceiptAmountVisibility();
   renderSaleCart();
 }
 
@@ -684,6 +826,7 @@ function resetReceiptPreview() {
   }
   const statusEl = document.getElementById("receipt-status");
   if (statusEl) statusEl.textContent = "Foto nota tersimpan di perangkat ini.";
+  syncReceiptAmountVisibility();
 }
 
 function prepareReceiptImages(file) {
@@ -1095,6 +1238,7 @@ async function processAndScanReceipt(file) {
 
   if (previewWrap) previewWrap.hidden = false;
   if (removeBtn) removeBtn.hidden = false;
+  syncReceiptAmountVisibility();
   if (pill) {
     pill.className = "receipt-status-pill status-scanning";
     if (icon) icon.textContent = "⏳";
@@ -1131,6 +1275,33 @@ function openReceiptFromEvent(event) {
   document.getElementById("receipt-dialog").showModal();
 }
 
+function handleTransactionListClick(event) {
+  const receiptButton = event.target.closest("[data-view-receipt]");
+  if (receiptButton) {
+    openReceiptFromEvent(event);
+    return;
+  }
+  const editButton = event.target.closest("[data-edit-transaction]");
+  if (editButton) {
+    openEditTransaction(editButton.dataset.editTransaction);
+    return;
+  }
+  const deleteButton = event.target.closest("[data-delete-transaction]");
+  if (deleteButton) {
+    const index = state.transactions.findIndex((item) => item.id === deleteButton.dataset.deleteTransaction);
+    if (index < 0) return;
+    const transaction = state.transactions[index];
+    if (!window.confirm(`Hapus transaksi "${transaction.description}" sebesar ${currency.format(transaction.amount)}?`)) return;
+    const [removed] = state.transactions.splice(index, 1);
+    if (!persistState()) {
+      state.transactions.splice(index, 0, removed);
+      return;
+    }
+    renderAll();
+    showToast("Transaksi berhasil dihapus.");
+  }
+}
+
 function renderSaleCart() {
   const rows = document.getElementById("sale-cart-rows");
   rows.innerHTML = saleCart.map((item) => `<tr>
@@ -1154,11 +1325,17 @@ function resetProductForm() {
   document.getElementById("cancel-product-edit").hidden = true;
 }
 
-document.getElementById("today-label").textContent = formatDate(today, fullDateFormatter);
-document.getElementById("dashboard-date").value = today;
-document.getElementById("report-month").value = today.slice(0, 7);
-document.getElementById("transaction-date-filter").value = today.slice(0, 7);
+const initialToday = getToday();
+refreshTodayLabel();
+document.getElementById("dashboard-date").value = initialToday;
+document.getElementById("report-month").value = initialToday.slice(0, 7);
+document.getElementById("transaction-date-filter").value = initialToday.slice(0, 7);
 renderAll();
+
+window.addEventListener("focus", refreshTodayLabel);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshTodayLabel();
+});
 
 document.querySelectorAll(".nav-item").forEach((button) => button.addEventListener("click", () => {
   document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("active", item === button));
@@ -1175,12 +1352,23 @@ document.querySelectorAll("[data-go]").forEach((button) => button.addEventListen
 document.querySelectorAll("[data-open-transaction]").forEach((button) => button.addEventListener("click", () => openTransaction(button.dataset.type)));
 
 document.querySelectorAll(".period-option").forEach((button) => button.addEventListener("click", () => {
-  const previousValue = document.getElementById("dashboard-date").value;
+  const previousValue = document.getElementById("dashboard-date").value || getToday();
   dashboardPeriod = button.dataset.period;
   document.querySelectorAll(".period-option").forEach((item) => item.classList.toggle("active", item === button));
   const dateInput = document.getElementById("dashboard-date");
   dateInput.type = dashboardPeriod === "day" ? "date" : "month";
-  dateInput.value = dashboardPeriod === "day" ? (previousValue.length === 7 ? `${previousValue}-${today.slice(8, 10)}` : previousValue) : previousValue.slice(0, 7);
+  if (dashboardPeriod === "day") {
+    if (previousValue.length === 7) {
+      const [year, month] = previousValue.split("-").map(Number);
+      const maxDay = new Date(year, month, 0).getDate();
+      const targetDay = Math.min(Number(getToday().slice(8, 10)), maxDay);
+      dateInput.value = `${previousValue}-${String(targetDay).padStart(2, "0")}`;
+    } else {
+      dateInput.value = previousValue;
+    }
+  } else {
+    dateInput.value = previousValue.slice(0, 7);
+  }
   renderDashboard();
 }));
 
@@ -1198,6 +1386,8 @@ window.addEventListener("beforeprint", prepareReportPrint);
 const bukuKasRows = document.getElementById("buku-kas-rows");
 if (bukuKasRows) bukuKasRows.addEventListener("click", openReceiptFromEvent);
 document.getElementById("product-search").addEventListener("input", renderProducts);
+const productCategoryFilter = document.getElementById("product-category-filter");
+if (productCategoryFilter) productCategoryFilter.addEventListener("change", renderProducts);
 document.getElementById("transaction-filter").addEventListener("change", renderTransactions);
 document.getElementById("transaction-date-filter").addEventListener("change", renderTransactions);
 
@@ -1205,10 +1395,11 @@ document.getElementById("product-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   const name = form.elements.name.value.trim();
+  const category = normalizeProductCategory(form.elements.category.value);
   const buyPrice = Number(form.elements.buyPrice.value);
   const sellingPrice = Number(form.elements.sellingPrice.value);
-  if (!name || !Number.isSafeInteger(buyPrice) || buyPrice < 0 || !Number.isSafeInteger(sellingPrice) || sellingPrice < 1) {
-    showToast("Isi nama barang, harga beli, dan harga jual dengan benar.", true);
+  if (!name || !category || !Number.isSafeInteger(buyPrice) || buyPrice < 0 || !Number.isSafeInteger(sellingPrice) || sellingPrice < 1) {
+    showToast("Isi nama barang, kategori, harga beli, dan harga jual dengan benar.", true);
     return;
   }
   let originalProduct;
@@ -1220,9 +1411,9 @@ document.getElementById("product-form").addEventListener("submit", (event) => {
       return;
     }
     originalProduct = state.products[index];
-    state.products[index] = { ...originalProduct, name, buyPrice, sellingPrice };
+    state.products[index] = { ...originalProduct, name, category, buyPrice, sellingPrice };
   } else {
-    state.products.push({ id: crypto.randomUUID(), name, buyPrice, sellingPrice, createdAt: new Date().toISOString() });
+    state.products.push({ id: crypto.randomUUID(), name, category, buyPrice, sellingPrice, createdAt: new Date().toISOString() });
   }
   if (!persistState()) {
     if (editingProductId) {
@@ -1249,10 +1440,11 @@ document.getElementById("product-rows").addEventListener("click", (event) => {
     editingProductId = product.id;
     const form = document.getElementById("product-form");
     form.elements.name.value = product.name;
+    form.elements.category.value = product.category || "";
     form.elements.buyPrice.value = product.buyPrice ?? "";
     form.elements.sellingPrice.value = product.sellingPrice;
     document.getElementById("product-form-title").textContent = "Ubah barang";
-    document.getElementById("product-form-description").textContent = "Perbarui modal atau harga jual barang.";
+    document.getElementById("product-form-description").textContent = "Perbarui kategori, modal, atau harga jual barang.";
     document.getElementById("product-submit").innerHTML = 'Simpan perubahan <span>→</span>';
     document.getElementById("cancel-product-edit").hidden = false;
     form.elements.name.focus();
@@ -1268,10 +1460,15 @@ document.getElementById("product-rows").addEventListener("click", (event) => {
   if (deleteButton) {
     const index = state.products.findIndex((item) => item.id === deleteButton.dataset.deleteProduct);
     if (index < 0) return;
+    const product = state.products[index];
+    if (!window.confirm(`Hapus barang "${product.name}" dari katalog?`)) return;
     const [removed] = state.products.splice(index, 1);
     if (!persistState()) {
       state.products.splice(index, 0, removed);
       return;
+    }
+    if (editingProductId === removed.id) {
+      resetProductForm();
     }
     renderProducts();
     showToast("Barang dihapus dari katalog.");
@@ -1282,10 +1479,14 @@ document.getElementById("transaction-form").addEventListener("submit", (event) =
   event.preventDefault();
   const form = event.currentTarget;
   const quickAmount = document.getElementById("receipt-quick-amount");
-  if (quickAmount && quickAmount.value && !form.elements.amount.value) {
+  const previewWrap = document.getElementById("receipt-preview-wrap");
+  const isSale = form.elements.type.value === "income" && form.elements.incomeMode.value === "sale";
+  const hasReceiptPreview = !isSale && form.elements.type.value === "expense" && Boolean(previewWrap && !previewWrap.hidden);
+  if (hasReceiptPreview && quickAmount && quickAmount.value) {
+    form.elements.amount.value = quickAmount.value;
+  } else if (quickAmount && quickAmount.value && !form.elements.amount.value) {
     form.elements.amount.value = quickAmount.value;
   }
-  const isSale = form.elements.type.value === "income" && form.elements.incomeMode.value === "sale";
   const amount = isSale
     ? saleCart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)
     : Number(form.elements.amount.value);
@@ -1296,24 +1497,58 @@ document.getElementById("transaction-form").addEventListener("submit", (event) =
     showToast(isSale ? "Pilih minimal satu barang untuk dicatat sebagai penjualan." : "Lengkapi keterangan, jumlah, dan tanggal dengan benar.", true);
     return;
   }
-  const transaction = {
-    id: crypto.randomUUID(),
-    type: form.elements.type.value,
-    description,
-    amount,
-    date: form.elements.date.value,
-    createdAt: new Date().toISOString(),
-    ...(form.elements.type.value === "expense" && receiptImage ? { receiptImage } : {}),
-    ...(isSale ? { items: saleCart.map((item) => ({ ...item })) } : {})
-  };
-  state.transactions.push(transaction);
+  const wasEditing = Boolean(editingTransactionId);
+  let originalTransaction = null;
+  let editingIndex = -1;
+  if (wasEditing) {
+    editingIndex = state.transactions.findIndex((item) => item.id === editingTransactionId);
+    if (editingIndex < 0) {
+      editingTransactionId = null;
+      document.getElementById("transaction-dialog").close();
+      showToast("Transaksi tidak ditemukan. Silakan muat ulang halaman.", true);
+      return;
+    }
+    originalTransaction = state.transactions[editingIndex];
+    state.transactions[editingIndex] = {
+      id: originalTransaction.id,
+      type: form.elements.type.value,
+      description,
+      amount,
+      date: form.elements.date.value,
+      createdAt: originalTransaction.createdAt,
+      ...(form.elements.type.value === "expense" && receiptImage ? { receiptImage } : {}),
+      ...(isSale ? { items: saleCart.map((item) => ({ ...item })) } : {})
+    };
+  } else {
+    const transaction = {
+      id: crypto.randomUUID(),
+      type: form.elements.type.value,
+      description,
+      amount,
+      date: form.elements.date.value,
+      createdAt: new Date().toISOString(),
+      ...(form.elements.type.value === "expense" && receiptImage ? { receiptImage } : {}),
+      ...(isSale ? { items: saleCart.map((item) => ({ ...item })) } : {})
+    };
+    state.transactions.push(transaction);
+  }
   if (!persistState()) {
-    state.transactions.pop();
+    if (wasEditing && editingIndex >= 0) {
+      state.transactions[editingIndex] = originalTransaction;
+    } else if (!wasEditing) {
+      state.transactions.pop();
+    }
     return;
   }
+  editingTransactionId = null;
   document.getElementById("transaction-dialog").close();
   renderAll();
-  showToast("Transaksi berhasil dicatat.");
+  showToast(wasEditing ? "Perubahan transaksi berhasil disimpan." : "Transaksi berhasil dicatat.");
+});
+
+document.getElementById("transaction-dialog").addEventListener("close", () => {
+  editingTransactionId = null;
+  setTransactionDialogMode(false);
 });
 
 document.getElementById("close-dialog").addEventListener("click", () => document.getElementById("transaction-dialog").close());
@@ -1340,11 +1575,6 @@ document.getElementById("import-data").addEventListener("change", (event) => {
 document.getElementById("close-sync-dialog").addEventListener("click", () => document.getElementById("sync-dialog").close());
 document.getElementById("transaction-type").addEventListener("change", updateTransactionMode);
 document.getElementById("income-mode").addEventListener("change", updateTransactionMode);
-const btnCamera = document.getElementById("btn-camera-receipt");
-if (btnCamera) {
-  btnCamera.addEventListener("click", () => document.getElementById("receipt-file").click());
-}
-
 const btnFile = document.getElementById("btn-file-receipt");
 if (btnFile) {
   btnFile.addEventListener("click", () => document.getElementById("receipt-file").click());
@@ -1360,9 +1590,6 @@ const handleReceiptFileChange = async (event) => {
   }
   await processAndScanReceipt(file);
 };
-
-const cameraInput = document.getElementById("receipt-camera");
-if (cameraInput) cameraInput.addEventListener("change", handleReceiptFileChange);
 
 const fileInput = document.getElementById("receipt-file");
 if (fileInput) fileInput.addEventListener("change", handleReceiptFileChange);
@@ -1420,8 +1647,8 @@ if (pillEl) {
     }
   });
 }
-document.getElementById("transaction-rows").addEventListener("click", openReceiptFromEvent);
-document.getElementById("recent-transactions").addEventListener("click", openReceiptFromEvent);
+document.getElementById("transaction-rows").addEventListener("click", handleTransactionListClick);
+document.getElementById("recent-transactions").addEventListener("click", handleTransactionListClick);
 document.getElementById("close-receipt-dialog").addEventListener("click", () => document.getElementById("receipt-dialog").close());
 document.getElementById("add-sale-item").addEventListener("click", () => {
   const product = state.products.find((item) => item.id === document.getElementById("sale-product-select").value);
@@ -1442,6 +1669,7 @@ document.getElementById("add-sale-item").addEventListener("click", () => {
     saleCart.push({
       productId: product.id,
       name: product.name,
+      category: product.category || null,
       quantity,
       unitPrice: product.sellingPrice,
       buyPrice: product.buyPrice
